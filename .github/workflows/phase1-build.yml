@@ -1,0 +1,68 @@
+name: Phase 1 - Build Donor Unchanged
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Install Android SDK 35, Build Tools 35.0.0, NDK 24.0.8215888, CMake 3.22.1
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;24.0.8215888" \
+            "cmake;3.22.1"
+
+      - name: Clone brunodev85/winlator-app at pinned commit
+        run: |
+          rm -rf donor
+          git init donor
+          cd donor
+          git remote add origin https://github.com/brunodev85/winlator-app.git
+          git fetch --depth 1 origin 6179f856dc9b16f6c632e4d9ca2691180af0d181
+          git checkout FETCH_HEAD
+          echo "Donor commit: $(git rev-parse HEAD)"
+          ls -la LICENSE build.gradle app/build.gradle gradle/wrapper/gradle-wrapper.properties
+
+      - name: Build donor debug APK unchanged
+        working-directory: donor
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Verify and inspect APK
+        id: apk
+        run: |
+          APK_PATH=$(find donor/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          test -f "$APK_PATH" || { echo "ERROR: APK not found"; exit 1; }
+          ls -lh "$APK_PATH"
+          sha256sum "$APK_PATH"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK_PATH" | grep -E "package:|sdkVersion:|targetSdkVersion:|native-code:"
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlator-donor-debug
+          path: ${{ steps.apk.outputs.apk_path }}
+          retention-days: 30
